@@ -1,0 +1,318 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -----------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // -----------------------------------------------------------------------
+    // Entity Validation Blueprints (called on BOTH create and update)
+    // -----------------------------------------------------------------------
+    function isValidWorkspace(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'seeded', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'seeded', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && isNonEmptyString(data.displayName, 1, 120)
+        && data.seeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRequisition(data, userId, reqId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'department', 'location', 'openings',
+          'priority', 'requiredSkills', 'minExperience', 'status',
+          'hiringManager', 'createdDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'department', 'location', 'openings',
+          'priority', 'requiredSkills', 'minExperience', 'status',
+          'hiringManager', 'createdDate', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == reqId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isNonEmptyString(data.title, 1, 120)
+        && isNonEmptyString(data.department, 1, 100)
+        && isNonEmptyString(data.location, 1, 100)
+        && data.openings is number && data.openings > 0 && data.openings <= 1000
+        && data.priority in ['High', 'Medium', 'Low']
+        && data.requiredSkills is list
+        && data.requiredSkills.size() >= 1
+        && data.requiredSkills.size() <= 15
+        && data.requiredSkills[0] is map
+        && data.minExperience is number && data.minExperience >= 0 && data.minExperience <= 60
+        && data.status in ['Open', 'Closed']
+        && isNonEmptyString(data.hiringManager, 1, 120)
+        && isNonEmptyString(data.createdDate, 10, 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCandidate(data, userId, candId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'fullName', 'email', 'phone', 'skills',
+          'yearsOfExperience', 'source', 'requisitionId', 'stage',
+          'appliedDate', 'stageHistory', 'activityLog', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'fullName', 'email', 'phone', 'skills',
+          'yearsOfExperience', 'source', 'requisitionId', 'stage',
+          'appliedDate', 'stageHistory', 'rejectionReason', 'activityLog',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == candId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isNonEmptyString(data.fullName, 1, 120)
+        && isNonEmptyString(data.email, 5, 160)
+        && isNonEmptyString(data.phone, 7, 40)
+        && data.skills is list
+        && data.skills.size() >= 1
+        && data.skills.size() <= 30
+        && data.skills[0] is string
+        && data.yearsOfExperience is number && data.yearsOfExperience >= 0 && data.yearsOfExperience <= 60
+        && data.source in ['LinkedIn', 'Referral', 'Campus', 'Job Portal', 'Agency']
+        && isValidId(data.requisitionId)
+        && data.stage in ['Applied', 'Screened', 'Interview', 'Offer', 'Joined', 'Rejected']
+        && isNonEmptyString(data.appliedDate, 10, 64)
+        && data.stageHistory is list
+        && data.stageHistory.size() >= 1
+        && data.stageHistory.size() <= 10
+        && data.stageHistory[0] is map
+        && (!('rejectionReason' in data) || isNonEmptyString(data.rejectionReason, 1, 120))
+        && data.activityLog is list
+        && data.activityLog.size() >= 1
+        && data.activityLog.size() <= 50
+        && data.activityLog[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInterviewer(data, userId, intId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'department', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'department', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == intId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isNonEmptyString(data.name, 1, 120)
+        && isNonEmptyString(data.department, 1, 100)
+        && isNonEmptyString(data.role, 1, 100)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInterview(data, userId, ivId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'candidateId', 'requisitionId', 'interviewerId',
+          'date', 'time', 'mode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'candidateId', 'requisitionId', 'interviewerId',
+          'date', 'time', 'mode', 'status', 'feedback', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == ivId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidId(data.candidateId)
+        && isValidId(data.requisitionId)
+        && isValidId(data.interviewerId)
+        && isNonEmptyString(data.date, 10, 10)
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isNonEmptyString(data.time, 5, 5)
+        && data.time.matches('^\\d{2}:\\d{2}$')
+        && data.mode in ['Online', 'On-site']
+        && data.status in ['Scheduled', 'Completed']
+        && (!('feedback' in data) || (
+          data.feedback is map
+          && data.feedback.keys().hasAll(['rating', 'recommendation', 'comments', 'submittedAt'])
+          && data.feedback.keys().hasOnly(['rating', 'recommendation', 'comments', 'submittedAt'])
+          && data.feedback.rating is number
+          && data.feedback.rating >= 1 && data.feedback.rating <= 5
+          && data.feedback.recommendation in ['Hire', 'Hold', 'No Hire']
+          && isNonEmptyString(data.feedback.comments, 1, 1000)
+          && isNonEmptyString(data.feedback.submittedAt, 10, 64)
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -----------------------------------------------------------------------
+    // User Workspace Root & Collections
+    // -----------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidWorkspace(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'seeded', 'updatedAt']);
+      allow delete: if false;
+
+      match /requisitions/{requisitionId} {
+        allow get: if isValidId(userId) && isValidId(requisitionId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(requisitionId)
+          && isOwner(userId)
+          && isValidRequisition(incoming(), userId, requisitionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(requisitionId)
+          && isOwner(userId)
+          && isValidRequisition(incoming(), userId, requisitionId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdDate == existing().createdDate
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'department', 'location', 'openings', 'priority',
+              'requiredSkills', 'minExperience', 'status', 'hiringManager', 'updatedAt'
+            ])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(requisitionId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /candidates/{candidateId} {
+        allow get: if isValidId(userId) && isValidId(candidateId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(candidateId)
+          && isOwner(userId)
+          && isValidCandidate(incoming(), userId, candidateId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/requisitions/$(incoming().requisitionId));
+        allow update: if isValidId(userId) && isValidId(candidateId)
+          && isOwner(userId)
+          && isValidCandidate(incoming(), userId, candidateId)
+          && !(existing().stage in ['Joined', 'Rejected'])
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().appliedDate == existing().appliedDate
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              !(incoming().stage == 'Rejected')
+              && incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'stageHistory', 'activityLog', 'updatedAt'])
+            )
+            || (
+              incoming().stage == 'Rejected'
+              && ('rejectionReason' in incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'stageHistory', 'rejectionReason', 'activityLog', 'updatedAt'])
+            )
+            || incoming().diff(existing()).affectedKeys().hasOnly(['activityLog', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(candidateId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /interviewers/{interviewerId} {
+        allow get: if isValidId(userId) && isValidId(interviewerId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(interviewerId)
+          && isOwner(userId)
+          && isValidInterviewer(incoming(), userId, interviewerId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(interviewerId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /interviews/{interviewId} {
+        allow get: if isValidId(userId) && isValidId(interviewId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(interviewId)
+          && isOwner(userId)
+          && isValidInterview(incoming(), userId, interviewId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/candidates/$(incoming().candidateId))
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/requisitions/$(incoming().requisitionId))
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/interviewers/$(incoming().interviewerId));
+        allow update: if isValidId(userId) && isValidId(interviewId)
+          && isOwner(userId)
+          && isValidInterview(incoming(), userId, interviewId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().candidateId == existing().candidateId
+          && incoming().requisitionId == existing().requisitionId
+          && incoming().interviewerId == existing().interviewerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().status == 'Completed'
+          && ('feedback' in incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'feedback', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(interviewId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}
